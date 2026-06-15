@@ -81,13 +81,9 @@ struct FabBarRepresentable<Value: Hashable>: UIViewRepresentable {
             control.selectedSegmentIndex = newIndex
         }
 
-        // Set accent color from the view's inherited tintColor, converted to a concrete color.
-        // Only update when tintAdjustmentMode is normal — when dimmed (e.g. sheet presented),
-        // tintColor returns a dimmed gray which would incorrectly overwrite the accent color.
-        if uiView.tintAdjustmentMode == .normal, let tint = uiView.tintColor {
-            let concreteAccentColor = UIColor(cgColor: tint.cgColor)
-            control.activeTintColor = concreteAccentColor
-        }
+        // CoFinance (fork): el acento del tab activo es siempre el terciario de marca,
+        // en vez del tintColor heredado (que caía a systemBlue).
+        control.activeTintColor = .cofinanceTerciario
     }
 
     /// Sets accessibility titles, injects content views, and configures segment widths.

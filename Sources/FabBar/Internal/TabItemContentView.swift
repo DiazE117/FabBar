@@ -65,8 +65,12 @@ final class TabItemContentView: UIView {
     // MARK: - Sizing
 
     override var intrinsicContentSize: CGSize {
-        let textSize = (title as NSString).size(withAttributes: [.font: font])
         let icon = loadIcon()
+        // Icon-only: sin título no reservamos altura de texto (evita el hueco inferior).
+        if title.isEmpty {
+            return CGSize(width: icon?.size.width ?? imageAreaHeight, height: imageAreaHeight)
+        }
+        let textSize = (title as NSString).size(withAttributes: [.font: font])
         let contentWidth = max(icon?.size.width ?? 0, textSize.width)
         let height = imageAreaHeight + textSize.height
         return CGSize(width: contentWidth, height: height)
@@ -78,6 +82,21 @@ final class TabItemContentView: UIView {
         let tintColor = tintColor ?? .label
 
         let icon = loadIcon()
+
+        // Icon-only: centra el ícono en todo el bounds, sin dibujar texto.
+        if title.isEmpty {
+            if let icon {
+                let imageSize = icon.size
+                let imageX = (bounds.width - imageSize.width) / 2
+                let imageY = (bounds.height - imageSize.height) / 2
+                tintColor.setFill()
+                icon.withRenderingMode(.alwaysTemplate).draw(
+                    in: CGRect(x: imageX, y: imageY, width: imageSize.width, height: imageSize.height)
+                )
+            }
+            return
+        }
+
         let textAttributes: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: tintColor,

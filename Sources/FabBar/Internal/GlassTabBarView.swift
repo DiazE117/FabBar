@@ -37,14 +37,14 @@ final class GlassTabBarView: UIView {
         // Create FAB button
         let fabGlassEffect = UIGlassEffect()
         fabGlassEffect.isInteractive = true
-        fabGlassEffect.tintColor = .tintColor
+        fabGlassEffect.tintColor = .cofinanceTerciario
         fabGlassView = UIVisualEffectView(effect: fabGlassEffect)
 
         let button = UIButton(type: .system)
         let config = UIImage.SymbolConfiguration(pointSize: Constants.fabIconPointSize, weight: .medium)
         let buttonImage = UIImage(systemName: action.systemImage, withConfiguration: config)
         button.setImage(buttonImage, for: .normal)
-        button.tintColor = .white
+        button.tintColor = .cofinancePrimarioOscuro
         button.accessibilityLabel = action.accessibilityLabel
         button.accessibilityTraits = .button
         fabButton = button
@@ -159,7 +159,7 @@ final class GlassTabBarView: UIView {
         // Create a new effect since modifying existing effect's tintColor doesn't update visuals
         let newEffect = UIGlassEffect()
         newEffect.isInteractive = true
-        newEffect.tintColor = tintColor
+        newEffect.tintColor = .cofinanceTerciario
         fabGlassView.effect = newEffect
     }
 }

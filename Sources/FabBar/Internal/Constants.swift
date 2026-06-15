@@ -56,3 +56,12 @@ enum Constants {
 
 /// Logger for FabBar warnings and diagnostics.
 let fabBarLogger = Logger(subsystem: "com.ryanashcraft.FabBar", category: "FabBar")
+
+// MARK: - CoFinance brand colors (fork)
+
+extension UIColor {
+    /// Acento de marca de CoFinance (terciario #D7CDB4).
+    static let cofinanceTerciario = UIColor(red: 0xD7 / 255.0, green: 0xCD / 255.0, blue: 0xB4 / 255.0, alpha: 1.0)
+    /// Fondo principal de CoFinance (#161616), para el ícono del FAB sobre el terciario.
+    static let cofinancePrimarioOscuro = UIColor(red: 0x16 / 255.0, green: 0x16 / 255.0, blue: 0x16 / 255.0, alpha: 1.0)
+}
