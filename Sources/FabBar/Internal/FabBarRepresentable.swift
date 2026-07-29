@@ -81,9 +81,11 @@ struct FabBarRepresentable<Value: Hashable>: UIViewRepresentable {
             control.selectedSegmentIndex = newIndex
         }
 
-        // CoFinance (fork): el acento del tab activo es siempre el terciario de marca,
-        // en vez del tintColor heredado (que caía a systemBlue).
-        control.activeTintColor = .cofinanceTerciario
+        // daWallet (fork): la tab activa va en negro y las demás en gris, en vez
+        // del tintColor heredado (que caía a systemBlue). Colores concretos, no
+        // dinámicos: ver la nota de `daWalletTexto` en Constants.
+        control.activeTintColor = .daWalletTexto
+        control.inactiveTintColor = .daWalletTextoSuave
     }
 
     /// Sets accessibility titles, injects content views, and configures segment widths.
@@ -97,21 +99,37 @@ struct FabBarRepresentable<Value: Hashable>: UIViewRepresentable {
         // letting the native segment labels render crisply at popover scale.
         // Two views per segment: base (inactive) underneath, accent (active) on top
         // masked to the glass indicator position.
-        let baseViews = tabs.map(makeContentView)
-        let accentViews = tabs.map(makeContentView)
+        // La capa accent es justo la que se ve bajo el indicador, así que dibujarla
+        // con el icono "seleccionado" basta para el patrón contorno→relleno: la
+        // máscara del indicador lo revela sola, sin animación extra ni redibujos
+        // al cambiar de tab.
+        let baseViews = tabs.map { makeContentView(for: $0, selected: false) }
+        let accentViews = tabs.map { makeContentView(for: $0, selected: true) }
         control.configureContentViews(baseViews, accentViews: accentViews)
 
-        // Fixed width for <3 tabs (glass floats leading-aligned); 0 for 3+ (auto-distribute)
+        // Fixed width for every segment: the pill keeps its intrinsic size and
+        // stays leading-aligned instead of stretching to meet the FAB.
         for index in 0..<tabs.count {
-            control.setWidth(tabs.count < 3 ? Constants.fewTabsSegmentWidth : 0, forSegmentAt: index)
+            control.setWidth(Constants.segmentWidth, forSegmentAt: index)
         }
+
+        // Without this the control would still be stretched by the surrounding
+        // constraints: a fixed segment width sets the intrinsic size, but only a
+        // high hugging priority makes that size win over the available space.
+        control.setContentHuggingPriority(.required, for: .horizontal)
+        control.setContentCompressionResistancePriority(.required, for: .horizontal)
     }
 
-    private func makeContentView(for tab: FabBarTab<Value>) -> TabItemContentView {
+    /// - Parameter selected: dibuja la variante de tab activa. Cuando la tab no
+    ///   declara una, cae en la de siempre y ambas capas quedan idénticas — que
+    ///   es el comportamiento del upstream.
+    private func makeContentView(for tab: FabBarTab<Value>, selected: Bool) -> TabItemContentView {
         if let imageName = tab.image {
-            TabItemContentView(title: tab.title, imageName: imageName, imageBundle: tab.imageBundle)
+            let nombre = (selected ? tab.selectedImage : nil) ?? imageName
+            return TabItemContentView(title: tab.title, imageName: nombre, imageBundle: tab.imageBundle)
         } else {
-            TabItemContentView(title: tab.title, symbolName: tab.systemImage ?? "")
+            let nombre = (selected ? tab.selectedSystemImage : nil) ?? (tab.systemImage ?? "")
+            return TabItemContentView(title: tab.title, symbolName: nombre)
         }
     }
 

@@ -37,14 +37,24 @@ final class GlassTabBarView: UIView {
         // Create FAB button
         let fabGlassEffect = UIGlassEffect()
         fabGlassEffect.isInteractive = true
-        fabGlassEffect.tintColor = .cofinanceTerciario
+        fabGlassEffect.tintColor = .daWalletTexto
         fabGlassView = UIVisualEffectView(effect: fabGlassEffect)
 
         let button = UIButton(type: .system)
         let config = UIImage.SymbolConfiguration(pointSize: Constants.fabIconPointSize, weight: .medium)
-        let buttonImage = UIImage(systemName: action.systemImage, withConfiguration: config)
+        let buttonImage: UIImage?
+        if let imageName = action.image {
+            // `.alwaysTemplate` explícito: un imageset se tiñe con el tintColor solo
+            // si lo pide, mientras que un SF Symbol ya es template de nacimiento.
+            buttonImage = UIImage(named: imageName, in: action.imageBundle ?? .main, with: config)?
+                .withRenderingMode(.alwaysTemplate)
+        } else {
+            buttonImage = UIImage(systemName: action.systemImage, withConfiguration: config)
+        }
         button.setImage(buttonImage, for: .normal)
-        button.tintColor = .cofinancePrimarioOscuro
+        // El vidrio del FAB va teñido de negro: el símbolo tiene que ser
+        // blanco o desaparece contra su propio fondo.
+        button.tintColor = .white
         button.accessibilityLabel = action.accessibilityLabel
         button.accessibilityTraits = .button
         fabButton = button
@@ -119,14 +129,15 @@ final class GlassTabBarView: UIView {
         segmentedTrailingConstraint?.isActive = true
     }
 
-    /// Creates the appropriate trailing constraint for the segmented glass view.
-    /// For 3+ tabs, fills to the FAB. For fewer tabs, floats leading-aligned.
+    /// Creates the trailing constraint for the segmented glass view.
+    ///
+    /// Siempre `lessThanOrEqualTo`: la píldora se queda con su tamaño intrínseco
+    /// —el que le dan los `setWidth` de cada segmento— y, como su leading está
+    /// anclado al contenedor, queda pegada a la izquierda con el FAB a la
+    /// derecha. Upstream usaba `equalTo` con 3 o más tabs, que la estiraba hasta
+    /// tocar el FAB.
     private func makeSegmentedTrailingConstraint() -> NSLayoutConstraint {
-        if tabCount >= 3 {
-            segmentedGlassView.trailingAnchor.constraint(equalTo: fabGlassView.leadingAnchor, constant: -spacing)
-        } else {
-            segmentedGlassView.trailingAnchor.constraint(lessThanOrEqualTo: fabGlassView.leadingAnchor, constant: -spacing)
-        }
+        segmentedGlassView.trailingAnchor.constraint(lessThanOrEqualTo: fabGlassView.leadingAnchor, constant: -spacing)
     }
 
     /// Updates the tab count and swaps the trailing constraint to match.
@@ -159,7 +170,7 @@ final class GlassTabBarView: UIView {
         // Create a new effect since modifying existing effect's tintColor doesn't update visuals
         let newEffect = UIGlassEffect()
         newEffect.isInteractive = true
-        newEffect.tintColor = .cofinanceTerciario
+        newEffect.tintColor = .daWalletTexto
         fabGlassView.effect = newEffect
     }
 }
