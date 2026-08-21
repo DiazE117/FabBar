@@ -54,12 +54,14 @@ final class TabBarSegmentedControl: UISegmentedControl {
     /// Tint color for the selected/highlighted tab's content view.
     /// Set to a concrete color (not the dynamic `.tintColor`) to avoid auto-dimming during sheet presentation.
     var activeTintColor: UIColor = .tintColor {
-        didSet { updateContentViewColors() }
+        // Solo ante cambios reales: updateUIView reasigna en cada render de
+        // SwiftUI y sin el guard cada pasada re-tintaba las 8 content views.
+        didSet { if activeTintColor != oldValue { updateContentViewColors() } }
     }
 
     /// Tint color for unselected tab content views.
     var inactiveTintColor: UIColor = .label {
-        didSet { updateContentViewColors() }
+        didSet { if inactiveTintColor != oldValue { updateContentViewColors() } }
     }
 
     /// Called when user taps the already-selected segment.
@@ -100,6 +102,12 @@ final class TabBarSegmentedControl: UISegmentedControl {
         super.didAddSubview(subview)
         // UISegmentedControl may recreate labels on layout; hide them immediately.
         hideLabelsRecursively(in: subview)
+        // Backgrounds too: if the control rebuilds its background images (e.g.
+        // after a selectedSegmentTintColor change) they must never paint a frame
+        // before layoutSubviews hides them — that flash reads as icon flicker.
+        if subview is UIImageView {
+            subview.alpha = 0
+        }
     }
 
     // MARK: - Content View Injection

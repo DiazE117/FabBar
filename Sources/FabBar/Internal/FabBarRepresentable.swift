@@ -26,7 +26,15 @@ struct FabBarRepresentable<Value: Hashable>: UIViewRepresentable {
         control.selectedSegmentIndex = selectedIndex
 
         configureSegmentContent(on: control)
-        control.selectedSegmentTintColor = segmentTintColor(for: control.traitCollection)
+        // Dynamic provider asignado UNA sola vez: UIKit lo re-resuelve solo al
+        // cambiar de estilo. Reasignarlo en cada updateUIView (upstream) creaba
+        // un UIColor nuevo por render y el control reconstruía sus fondos e
+        // indicador de vidrio — el parpadeo de iconos al cambiar de tab.
+        control.selectedSegmentTintColor = UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? .label.withAlphaComponent(0.15)
+                : .label.withAlphaComponent(0.08)
+        }
 
         control.addTarget(context.coordinator, action: #selector(context.coordinator.tabSelected(_:)), for: .valueChanged)
 
@@ -53,7 +61,6 @@ struct FabBarRepresentable<Value: Hashable>: UIViewRepresentable {
         context.coordinator.parent = self
 
         let control = uiView.segmentedControl
-        control.selectedSegmentTintColor = segmentTintColor(for: uiView.traitCollection)
 
         // Sync segments when tabs change (count, order, or identity)
         let currentTabValues = tabs.map(\.value)
@@ -130,15 +137,6 @@ struct FabBarRepresentable<Value: Hashable>: UIViewRepresentable {
         } else {
             let nombre = (selected ? tab.selectedSystemImage : nil) ?? (tab.systemImage ?? "")
             return TabItemContentView(title: tab.title, symbolName: nombre)
-        }
-    }
-
-    private func segmentTintColor(for traitCollection: UITraitCollection) -> UIColor {
-        switch traitCollection.userInterfaceStyle {
-        case .dark:
-            return .label.withAlphaComponent(0.15)
-        default:
-            return .label.withAlphaComponent(0.08)
         }
     }
 
