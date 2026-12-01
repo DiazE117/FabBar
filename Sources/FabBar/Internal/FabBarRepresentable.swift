@@ -104,12 +104,9 @@ struct FabBarRepresentable<Value: Hashable>: UIViewRepresentable {
         // Content views use draw(_:) rendering with NSCoding support, so when the
         // accessibility popover archives/unarchives them they hide (via init(coder:)),
         // letting the native segment labels render crisply at popover scale.
-        // Two views per segment: base (inactive) underneath, accent (active) on top
-        // masked to the glass indicator position.
-        // La capa accent es justo la que se ve bajo el indicador, así que dibujarla
-        // con el icono "seleccionado" basta para el patrón contorno→relleno: la
-        // máscara del indicador lo revela sola, sin animación extra ni redibujos
-        // al cambiar de tab.
+        // Two views per segment: base (inactive, contorno) underneath, accent
+        // (active, relleno) on top. El control hace un fundido corto entre ambas
+        // en cuanto cambia la selección (al tocar), sin redibujar nada.
         let baseViews = tabs.map { makeContentView(for: $0, selected: false) }
         let accentViews = tabs.map { makeContentView(for: $0, selected: true) }
         control.configureContentViews(baseViews, accentViews: accentViews)

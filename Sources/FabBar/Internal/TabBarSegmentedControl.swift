@@ -15,9 +15,12 @@ import UIKit
 ///    which triggers the glass effect animation for any segment tap—matching the behavior
 ///    of UITabBar. The actual selection change is deferred until touch up via `sendActions(for:)`.
 ///
-/// 3. **Accent masking**: Tracks the glass indicator's animated position via `CADisplayLink`
-///    and masks accent-colored content views to the indicator rect, so content under the glass
-///    appears in the accent color — matching native UITabBar behavior.
+/// 3. **Accent crossfade** (fork daWallet): each segment has a base (inactive) and an accent
+///    (active, filled icon) content view. The accent view of the selected segment fades in as
+///    soon as `selectedSegmentIndex` changes — on touch down — and the rest fade out.
+///    Upstream masked the accent views to the glass indicator tracked with a `CADisplayLink`,
+///    but on iOS 26 the lifted lens doesn't report its position while the finger is down, so
+///    the filled icon stayed on the old tab and swapped abruptly on release (a visible blink).
 ///
 /// 4. **Reselection callback**: Notifies when user taps an already-selected segment.
 @available(iOS 26.0, *)
@@ -32,24 +35,20 @@ final class TabBarSegmentedControl: UISegmentedControl {
 
     /// Stored tab content views to inject into segments (always inactive color).
     private var contentViews: [TabItemContentView] = []
-    /// Accent-colored duplicates, masked to the glass indicator position.
+    /// Accent-colored duplicates (filled icon), visible only on the selected segment.
     private var accentContentViews: [TabItemContentView] = []
 
-    /// Display link for updating accent masks each frame.
-    private var displayLink: CADisplayLink?
-    /// Weak proxy to avoid CADisplayLink retain cycle.
-    private var displayLinkProxy: DisplayLinkProxy?
+    /// Duration of the base ↔ accent crossfade when the selection changes.
+    private static let crossfadeDuration: TimeInterval = 0.18
 
-    /// Tracks indicator position stability for display link pausing.
-    private var lastIndicatorRect: CGRect = .zero
-    private var stableFrameCount: Int = 0
-    private static let stableFrameThreshold = 3
+    /// Selection already reflected by the content views, to animate only real changes.
+    private var renderedSelectedIndex: Int?
 
-    /// Whether the segment-frame fallback log has already been emitted.
-    private var didLogFallback = false
-
-    /// Cached reference to the internal glass indicator view. Invalidated on segment rebuild.
-    private weak var cachedIndicatorView: UIView?
+    override var selectedSegmentIndex: Int {
+        didSet {
+            if selectedSegmentIndex != oldValue { updateSelectionVisuals(animated: true) }
+        }
+    }
 
     /// Tint color for the selected/highlighted tab's content view.
     /// Set to a concrete color (not the dynamic `.tintColor`) to avoid auto-dimming during sheet presentation.
@@ -81,21 +80,11 @@ final class TabBarSegmentedControl: UISegmentedControl {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        displayLink?.isPaused = false
-        stableFrameCount = 0
         hideSegmentBackgrounds()
         hideDefaultLabels()
         injectContentViewsIfNeeded()
         updateContentViewColors()
-    }
-
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        if window != nil {
-            startDisplayLink()
-        } else {
-            stopDisplayLink()
-        }
+        updateSelectionVisuals(animated: false)
     }
 
     override func didAddSubview(_ subview: UIView) {
@@ -114,9 +103,9 @@ final class TabBarSegmentedControl: UISegmentedControl {
 
     /// Configures the tab content views to be injected into each segment's view subtree.
     /// Base views are always inactive-colored; accent views are always active-colored and
-    /// masked to the glass indicator position.
+    /// visible only on the selected segment (see `updateSelectionVisuals`).
     func configureContentViews(_ baseViews: [TabItemContentView], accentViews: [TabItemContentView]) {
-        cachedIndicatorView = nil
+        renderedSelectedIndex = nil
 
         // Remove previously injected views from segment subtrees.
         // Uses tag-based lookup so this works even if segments were rebuilt
@@ -152,7 +141,7 @@ final class TabBarSegmentedControl: UISegmentedControl {
                 ])
             }
 
-            // Accent (active) content view on top, masked to the glass indicator
+            // Accent (active) content view on top, shown only while selected
             if segmentView.viewWithTag(Self.accentViewTag) == nil {
                 let accentView = accentContentViews[index]
                 accentView.tag = Self.accentViewTag
@@ -166,10 +155,8 @@ final class TabBarSegmentedControl: UISegmentedControl {
                     accentView.heightAnchor.constraint(equalToConstant: accentView.intrinsicContentSize.height),
                 ])
 
-                // Start fully hidden; display link will reveal via mask
-                let maskLayer = CAShapeLayer()
-                maskLayer.path = UIBezierPath(rect: .zero).cgPath
-                accentView.layer.mask = maskLayer
+                // Hidden until updateSelectionVisuals reveals the selected one.
+                accentView.alpha = 0
             }
         }
     }
@@ -177,7 +164,7 @@ final class TabBarSegmentedControl: UISegmentedControl {
     // MARK: - Content View Colors
 
     /// Sets base content views to inactive color and accent content views to active color.
-    /// The visual accent effect is handled by masking accent views to the glass indicator.
+    /// Which of the two is visible is decided by `updateSelectionVisuals`.
     private func updateContentViewColors() {
         for contentView in contentViews {
             contentView.tintColor = inactiveTintColor
@@ -240,153 +227,33 @@ final class TabBarSegmentedControl: UISegmentedControl {
         }
     }
 
-    // MARK: - Indicator Tracking & Accent Masking
+    // MARK: - Selection Crossfade
 
-    private func startDisplayLink() {
-        guard displayLink == nil else { return }
-        let proxy = DisplayLinkProxy(control: self)
-        displayLinkProxy = proxy
-        displayLink = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.handleDisplayLink))
-        displayLink?.add(to: .main, forMode: .common)
-    }
+    /// Shows the accent (filled) view of the selected segment and the base (outline) view of
+    /// the rest. Animated on selection changes; instant on layout so nothing ever blinks.
+    private func updateSelectionVisuals(animated: Bool) {
+        guard contentViews.count == accentContentViews.count else { return }
+        let selected = selectedSegmentIndex
+        if !animated, renderedSelectedIndex == selected { return }
+        renderedSelectedIndex = selected
 
-    private func stopDisplayLink() {
-        displayLink?.invalidate()
-        displayLink = nil
-        displayLinkProxy = nil
-    }
-
-    /// Finds the glass indicator view within the segmented control's internal hierarchy.
-    ///
-    /// Primary: finds by class name. Fallback: finds the sibling of the segments container
-    /// that has subviews. The indicator has child subviews (glass rendering stack),
-    /// while DestOutView is a leaf.
-    private func findIndicatorView() -> UIView? {
-        // Primary: class name lookup
-        if let found = findDescendant(named: "_UILiquidLensView") {
-            return found
-        }
-
-        // Fallback: find the sibling of the segments container that has subviews.
-        // The indicator, segments container, and DestOutView share a parent wrapper.
-        // The indicator has subviews (glass rendering stack); DestOutView is a leaf.
-        let segments = findSegmentViews()
-        guard let segmentsContainer = segments.first?.superview,
-              let wrapper = segmentsContainer.superview else { return nil }
-
-        return wrapper.subviews.first { sibling in
-            sibling !== segmentsContainer && !sibling.subviews.isEmpty
-        }
-    }
-
-    private func findDescendant(named className: String) -> UIView? {
-        func search(in view: UIView) -> UIView? {
-            for subview in view.subviews {
-                if String(describing: type(of: subview)) == className {
-                    return subview
-                }
-                if let found = search(in: subview) {
-                    return found
-                }
+        let apply = {
+            for index in self.contentViews.indices {
+                let isSelected = index == selected
+                self.accentContentViews[index].alpha = isSelected ? 1 : 0
+                self.contentViews[index].alpha = isSelected ? 0 : 1
             }
-            return nil
-        }
-        return search(in: self)
-    }
-
-    /// Returns the indicator rect by tracking the internal glass indicator view's presentation layer,
-    /// or falls back to the selected segment's frame if the indicator view can't be found.
-    private func currentIndicatorRect() -> CGRect {
-        // Try to use the cached/found indicator view for smooth animation tracking
-        if cachedIndicatorView == nil {
-            cachedIndicatorView = findIndicatorView()
-        }
-        if let indicatorView = cachedIndicatorView {
-            // Stay in the presentation layer tree for both sides of the conversion
-            let presLayer = indicatorView.layer.presentation() ?? indicatorView.layer
-            let selfPresLayer = self.layer.presentation() ?? self.layer
-            return selfPresLayer.convert(presLayer.bounds, from: presLayer)
         }
 
-        // Fallback: use the selected segment's frame (no animation, but always correct)
-        if !didLogFallback {
-            fabBarLogger.warning("Glass indicator view not found — accent masking will snap without animation. Internal UISegmentedControl hierarchy may have changed.")
-            didLogFallback = true
-        }
-        let segments = findSegmentViews()
-        if selectedSegmentIndex >= 0, selectedSegmentIndex < segments.count {
-            return segments[selectedSegmentIndex].frame
-        }
-        return .zero
-    }
-
-    /// Called each frame to update accent view masks based on the glass indicator's animated position.
-    fileprivate func updateAccentMasks() {
-        let indicatorRect = currentIndicatorRect()
-
-        // Pause display link when indicator is stationary to save power
-        if indicatorRect == lastIndicatorRect {
-            stableFrameCount += 1
-            if stableFrameCount >= Self.stableFrameThreshold {
-                displayLink?.isPaused = true
-                return
-            }
+        if animated, window != nil {
+            UIView.animate(
+                withDuration: Self.crossfadeDuration,
+                delay: 0,
+                options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut],
+                animations: apply
+            )
         } else {
-            stableFrameCount = 0
-            lastIndicatorRect = indicatorRect
-        }
-
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-
-        for (index, accentView) in accentContentViews.enumerated() {
-            let baseView = contentViews[index]
-            updateMasks(base: baseView, accent: accentView, indicatorRect: indicatorRect)
-        }
-
-        CATransaction.commit()
-    }
-
-    private func updateMasks(base baseView: TabItemContentView, accent accentView: TabItemContentView, indicatorRect: CGRect) {
-        // Use presentation layers for consistency with indicatorRect
-        let accentPres = accentView.layer.presentation() ?? accentView.layer
-        let selfPres = self.layer.presentation() ?? self.layer
-        let viewRectInControl = selfPres.convert(accentPres.bounds, from: accentPres)
-
-        // Convert the indicator rect into the content view's local coordinate space.
-        // Using the full capsule path (not a rect intersection) ensures rounded
-        // corners are preserved even when the indicator partially overlaps.
-        let localIndicator = CGRect(
-            x: indicatorRect.origin.x - viewRectInControl.origin.x,
-            y: indicatorRect.origin.y - viewRectInControl.origin.y,
-            width: indicatorRect.width,
-            height: indicatorRect.height
-        )
-        let cornerRadius = indicatorRect.height / 2
-        let capsulePath = UIBezierPath(roundedRect: localIndicator, cornerRadius: cornerRadius)
-
-        let accentMask = accentView.layer.mask as? CAShapeLayer ?? {
-            let m = CAShapeLayer()
-            accentView.layer.mask = m
-            return m
-        }()
-
-        // Accent: show only inside the indicator capsule
-        accentMask.path = capsulePath.cgPath
-
-        // Base: cut out the indicator capsule using even-odd fill
-        if indicatorRect.intersects(viewRectInControl) {
-            let baseMask = baseView.layer.mask as? CAShapeLayer ?? {
-                let m = CAShapeLayer()
-                baseView.layer.mask = m
-                return m
-            }()
-            let basePath = UIBezierPath(rect: baseView.bounds)
-            basePath.append(capsulePath)
-            baseMask.fillRule = .evenOdd
-            baseMask.path = basePath.cgPath
-        } else {
-            baseView.layer.mask = nil
+            apply()
         }
     }
 
@@ -412,9 +279,6 @@ final class TabBarSegmentedControl: UISegmentedControl {
 
         let newIndex = segmentIndex(at: touch.location(in: self))
 
-        displayLink?.isPaused = false
-        stableFrameCount = 0
-
         if shouldMoveIndicatorOnTouchDown {
             originalIndex = selectedSegmentIndex
             selectedSegmentIndex = newIndex
@@ -431,9 +295,6 @@ final class TabBarSegmentedControl: UISegmentedControl {
 
         let newIndex = segmentIndex(at: touch.location(in: self))
 
-        displayLink?.isPaused = false
-        stableFrameCount = 0
-
         if shouldMoveIndicatorOnTouchDown && selectedSegmentIndex != newIndex {
             selectedSegmentIndex = newIndex
         }
@@ -442,9 +303,6 @@ final class TabBarSegmentedControl: UISegmentedControl {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        displayLink?.isPaused = false
-        stableFrameCount = 0
-
         if shouldMoveIndicatorOnTouchDown, let originalIndex {
             if selectedSegmentIndex != originalIndex {
                 sendActions(for: .valueChanged)
@@ -457,32 +315,10 @@ final class TabBarSegmentedControl: UISegmentedControl {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        displayLink?.isPaused = false
-        stableFrameCount = 0
-
         if shouldMoveIndicatorOnTouchDown, let originalIndex {
             selectedSegmentIndex = originalIndex
         }
         originalIndex = nil
         super.touchesCancelled(touches, with: event)
-    }
-}
-
-/// Weak-reference proxy that prevents `CADisplayLink` from retaining the segmented control.
-@available(iOS 26.0, *)
-@MainActor
-private final class DisplayLinkProxy: NSObject {
-    weak var control: TabBarSegmentedControl?
-
-    init(control: TabBarSegmentedControl) {
-        self.control = control
-    }
-
-    @objc func handleDisplayLink(_ link: CADisplayLink) {
-        guard let control else {
-            link.invalidate()
-            return
-        }
-        control.updateAccentMasks()
     }
 }
